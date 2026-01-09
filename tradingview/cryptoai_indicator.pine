@@ -1,0 +1,203 @@
+// ══════════════════════════════════════════════════════════════════════════════
+// CryptoAI Trading Signal System - TradingView Indicator
+// ══════════════════════════════════════════════════════════════════════════════
+// 
+// Bu indikatör birden fazla teknik analiz sinyalini birleştirerek
+// AL/SAT sinyalleri üretir.
+//
+// Özellikler:
+// - RSI (Relative Strength Index)
+// - MACD (Moving Average Convergence Divergence)  
+// - EMA Crossover (9/21)
+// - Bollinger Bands
+// - Volume Analizi
+// - Birleşik Sinyal Göstergesi
+//
+// Kullanım: TradingView'da Pine Editor'e yapıştırın ve "Add to Chart" tıklayın
+// ══════════════════════════════════════════════════════════════════════════════
+
+//@version=5
+indicator("CryptoAI Signal System", overlay=true, shorttitle="CryptoAI")
+
+// ═══════════════════════════════════════════════════════════════════
+// AYARLAR
+// ═══════════════════════════════════════════════════════════════════
+
+// Genel
+showSignals = input.bool(true, "Sinyalleri Göster", group="Genel")
+showEMA = input.bool(true, "EMA'ları Göster", group="Genel")
+showBB = input.bool(false, "Bollinger Bands Göster", group="Genel")
+
+// RSI
+rsiLength = input.int(14, "RSI Periyodu", minval=1, group="RSI")
+rsiOverbought = input.int(70, "RSI Aşırı Alım", minval=50, maxval=100, group="RSI")
+rsiOversold = input.int(30, "RSI Aşırı Satım", minval=0, maxval=50, group="RSI")
+
+// MACD
+macdFast = input.int(12, "MACD Hızlı", minval=1, group="MACD")
+macdSlow = input.int(26, "MACD Yavaş", minval=1, group="MACD")
+macdSignal = input.int(9, "MACD Sinyal", minval=1, group="MACD")
+
+// EMA
+emaFast = input.int(9, "EMA Hızlı", minval=1, group="EMA")
+emaSlow = input.int(21, "EMA Yavaş", minval=1, group="EMA")
+emaTrend = input.int(50, "EMA Trend", minval=1, group="EMA")
+
+// Bollinger Bands
+bbLength = input.int(20, "BB Periyodu", minval=1, group="Bollinger Bands")
+bbMult = input.float(2.0, "BB Çarpan", minval=0.5, maxval=5, group="Bollinger Bands")
+
+// ═══════════════════════════════════════════════════════════════════
+// HESAPLAMALAR
+// ═══════════════════════════════════════════════════════════════════
+
+// RSI
+rsi = ta.rsi(close, rsiLength)
+rsiSignal = rsi < rsiOversold ? 1 : rsi > rsiOverbought ? -1 : 0
+
+// MACD
+[macdLine, signalLine, histLine] = ta.macd(close, macdFast, macdSlow, macdSignal)
+macdCrossUp = ta.crossover(macdLine, signalLine)
+macdCrossDown = ta.crossunder(macdLine, signalLine)
+macdSignalVal = macdCrossUp ? 1 : macdCrossDown ? -1 : (macdLine > signalLine ? 0.5 : -0.5)
+
+// EMA
+ema9 = ta.ema(close, emaFast)
+ema21 = ta.ema(close, emaSlow)
+ema50 = ta.ema(close, emaTrend)
+emaCrossUp = ta.crossover(ema9, ema21)
+emaCrossDown = ta.crossunder(ema9, ema21)
+emaSignal = emaCrossUp ? 1 : emaCrossDown ? -1 : (ema9 > ema21 ? 0.5 : -0.5)
+
+// Bollinger Bands
+[bbMiddle, bbUpper, bbLower] = ta.bb(close, bbLength, bbMult)
+bbPercent = (close - bbLower) / (bbUpper - bbLower)
+bbSignal = bbPercent < 0 ? 1 : bbPercent > 1 ? -1 : 0
+
+// Volume
+volumeSMA = ta.sma(volume, 20)
+volumeSpike = volume > volumeSMA * 2
+volumeRatio = volume / volumeSMA
+
+// Trend
+trendUp = close > ema50
+trendDown = close < ema50
+
+// ═══════════════════════════════════════════════════════════════════
+// BİRLEŞİK SİNYAL
+// ═══════════════════════════════════════════════════════════════════
+
+// Ağırlıklar
+rsiWeight = 1.0
+macdWeight = 1.5
+emaWeight = 1.2
+bbWeight = 0.8
+
+// Toplam sinyal
+totalSignal = (rsiSignal * rsiWeight + macdSignalVal * macdWeight + emaSignal * emaWeight + bbSignal * bbWeight) / (rsiWeight + macdWeight + emaWeight + bbWeight)
+
+// Sinyal seviyeleri
+strongBuy = totalSignal >= 0.6
+buy = totalSignal >= 0.3 and totalSignal < 0.6
+strongSell = totalSignal <= -0.6
+sell = totalSignal <= -0.3 and totalSignal > -0.6
+neutral = totalSignal > -0.3 and totalSignal < 0.3
+
+// Güç (confidence)
+confidence = math.abs(totalSignal) * 100
+
+// ═══════════════════════════════════════════════════════════════════
+// AL/SAT SİNYALLERİ
+// ═══════════════════════════════════════════════════════════════════
+
+// Güçlü sinyaller - birden fazla onay
+strongBuySignal = emaCrossUp and rsi < 50 and macdLine > signalLine
+strongSellSignal = emaCrossDown and rsi > 50 and macdLine < signalLine
+
+// Normal sinyaller
+buySignal = (emaCrossUp or macdCrossUp) and rsi < rsiOverbought
+sellSignal = (emaCrossDown or macdCrossDown) and rsi > rsiOversold
+
+// ═══════════════════════════════════════════════════════════════════
+// GÖRSELLEŞTİRME
+// ═══════════════════════════════════════════════════════════════════
+
+// EMA'lar
+plot(showEMA ? ema9 : na, "EMA 9", color=color.new(color.blue, 0), linewidth=1)
+plot(showEMA ? ema21 : na, "EMA 21", color=color.new(color.orange, 0), linewidth=1)
+plot(showEMA ? ema50 : na, "EMA 50", color=color.new(color.purple, 0), linewidth=2)
+
+// Bollinger Bands
+plot(showBB ? bbUpper : na, "BB Upper", color=color.new(color.gray, 50))
+plot(showBB ? bbMiddle : na, "BB Middle", color=color.new(color.gray, 50))
+plot(showBB ? bbLower : na, "BB Lower", color=color.new(color.gray, 50))
+
+// Sinyal okları
+plotshape(showSignals and strongBuySignal, "Strong Buy", shape.triangleup, location.belowbar, color.new(color.green, 0), size=size.normal, text="STRONG BUY")
+plotshape(showSignals and strongSellSignal, "Strong Sell", shape.triangledown, location.abovebar, color.new(color.red, 0), size=size.normal, text="STRONG SELL")
+
+plotshape(showSignals and buySignal and not strongBuySignal, "Buy", shape.triangleup, location.belowbar, color.new(color.lime, 0), size=size.small)
+plotshape(showSignals and sellSignal and not strongSellSignal, "Sell", shape.triangledown, location.abovebar, color.new(color.maroon, 0), size=size.small)
+
+// Trend arka plan
+bgcolor(trendUp ? color.new(color.green, 95) : trendDown ? color.new(color.red, 95) : na)
+
+// Volume spike işareti
+plotshape(volumeSpike, "Volume Spike", shape.circle, location.bottom, color.new(color.yellow, 0), size=size.tiny)
+
+// ═══════════════════════════════════════════════════════════════════
+// BİLGİ TABLOSU
+// ═══════════════════════════════════════════════════════════════════
+
+var table infoTable = table.new(position.top_right, 2, 8, bgcolor=color.new(color.black, 80), border_width=1)
+
+if barstate.islast
+    // Başlık
+    table.cell(infoTable, 0, 0, "🤖 CryptoAI", text_color=color.white, text_size=size.normal)
+    table.cell(infoTable, 1, 0, "", text_color=color.white)
+    
+    // RSI
+    rsiColor = rsi < rsiOversold ? color.green : rsi > rsiOverbought ? color.red : color.gray
+    table.cell(infoTable, 0, 1, "RSI", text_color=color.gray, text_size=size.small)
+    table.cell(infoTable, 1, 1, str.tostring(rsi, "#.0"), text_color=rsiColor, text_size=size.small)
+    
+    // MACD
+    macdColor = macdLine > signalLine ? color.green : color.red
+    table.cell(infoTable, 0, 2, "MACD", text_color=color.gray, text_size=size.small)
+    table.cell(infoTable, 1, 2, macdLine > signalLine ? "Bullish" : "Bearish", text_color=macdColor, text_size=size.small)
+    
+    // EMA Cross
+    emaColor = ema9 > ema21 ? color.green : color.red
+    table.cell(infoTable, 0, 3, "EMA", text_color=color.gray, text_size=size.small)
+    table.cell(infoTable, 1, 3, ema9 > ema21 ? "Bullish" : "Bearish", text_color=emaColor, text_size=size.small)
+    
+    // BB
+    bbColor = bbPercent < 0.2 ? color.green : bbPercent > 0.8 ? color.red : color.gray
+    table.cell(infoTable, 0, 4, "BB %", text_color=color.gray, text_size=size.small)
+    table.cell(infoTable, 1, 4, str.tostring(bbPercent * 100, "#.0") + "%", text_color=bbColor, text_size=size.small)
+    
+    // Volume
+    volColor = volumeSpike ? color.yellow : color.gray
+    table.cell(infoTable, 0, 5, "Volume", text_color=color.gray, text_size=size.small)
+    table.cell(infoTable, 1, 5, str.tostring(volumeRatio, "#.0") + "x", text_color=volColor, text_size=size.small)
+    
+    // Trend
+    trendColor = trendUp ? color.green : color.red
+    table.cell(infoTable, 0, 6, "Trend", text_color=color.gray, text_size=size.small)
+    table.cell(infoTable, 1, 6, trendUp ? "▲ UP" : "▼ DOWN", text_color=trendColor, text_size=size.small)
+    
+    // Sinyal
+    signalText = strongBuy ? "STRONG BUY" : buy ? "BUY" : strongSell ? "STRONG SELL" : sell ? "SELL" : "NEUTRAL"
+    signalColor = strongBuy or buy ? color.green : strongSell or sell ? color.red : color.gray
+    table.cell(infoTable, 0, 7, "Signal", text_color=color.white, text_size=size.small)
+    table.cell(infoTable, 1, 7, signalText, text_color=signalColor, text_size=size.small)
+
+// ═══════════════════════════════════════════════════════════════════
+// ALERTLER
+// ═══════════════════════════════════════════════════════════════════
+
+alertcondition(strongBuySignal, "Strong Buy", "🟢🟢 CryptoAI: STRONG BUY Signal!")
+alertcondition(strongSellSignal, "Strong Sell", "🔴🔴 CryptoAI: STRONG SELL Signal!")
+alertcondition(buySignal, "Buy", "🟢 CryptoAI: BUY Signal")
+alertcondition(sellSignal, "Sell", "🔴 CryptoAI: SELL Signal")
+alertcondition(volumeSpike, "Volume Spike", "🔥 CryptoAI: Volume Spike Detected!")
